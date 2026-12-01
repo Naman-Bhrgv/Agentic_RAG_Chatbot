@@ -145,23 +145,3 @@ python evaluate_search.py        # fills the Search and Context tabs
 python evaluate_chat.py          # fills the Chat tab (slow without a GPU)
 python web.py --dashboard        # then open http://127.0.0.1:8000/dashboard
 ```
-
-## How it works
-
-| File | Job |
-|---|---|
-| `ingest.py` | PDF pages into ~800-character passages, stored in SQLite with embeddings |
-| `github_source.py` | Downloads a repository and splits files into passages by line |
-| `search.py` | Keyword (FTS5/BM25) and embedding rankings merged by reciprocal rank fusion |
-| `agent.py` | Qwen calls `search` up to 3 times; checks citations, then fact-checks the answer |
-| `qwen.py` | Runs Qwen through Hugging Face (or DashScope) |
-| `main.py` | Command line |
-| `web.py`, `index.html` | Chat page in the browser |
-| `dashboard.html` | Evaluation dashboard |
-| `evaluate_search.py` | Evaluation: Recall@k, MAP, Context Recall@k, Context Tokens@k |
-| `evaluate_chat.py` | Evaluation: answer match and completeness, citation precision and recall |
-
-Your own PDFs: `python main.py ingest path/to/folder` (replaces the old index).
-
-Settings (environment variables): `LLM_PROVIDER` (`huggingface` or `dashscope`),
-`QWEN_CHAT_MODEL`, `QWEN_EMBED_MODEL`, `QWEN_BASE_URL`, `DASHSCOPE_API_KEY`.
