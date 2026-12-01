@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document chat</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #fff; --text: #1d2330; --muted: #667085;
+    --line: #dde1e8; --accent: #2457d6; --user: #e4ecff;
+    --warn: #fff6e0; --error: #fdeaea;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171d; --card: #1e222b; --text: #e7e9ee; --muted: #9aa3b2;
+      --line: #313744; --accent: #8ab0ff; --user: #26365c;
+      --warn: #3a311b; --error: #432528;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column;
+    font: 16px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--text);
+  }
+  header, footer { background: var(--card); padding: 12px 16px; }
+  header { border-bottom: 1px solid var(--line); }
+  footer { border-top: 1px solid var(--line); }
+  .wrap { max-width: 760px; margin: 0 auto; width: 100%; }
+  header .wrap { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  h1 { font-size: 18px; margin: 0; }
+  .actions { display: flex; align-items: center; gap: 14px; font-size: 14px; }
+  header p, .hint { margin: 0; font-size: 13px; color: var(--muted); }
+  main { flex: 1; overflow-y: auto; padding: 16px; }
+  .message {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 10px 14px; margin-bottom: 12px; width: fit-content; max-width: 90%;
+    overflow-wrap: anywhere;
+  }
+  .user { background: var(--user); margin-left: auto; white-space: pre-wrap; }
+  .not-found { background: var(--warn); }
+  .error { background: var(--error); }
+  .pending { color: var(--muted); }
+  .text { white-space: pre-wrap; }
+  a { color: var(--accent); }
+  .cite { text-decoration: none; font-weight: 600; }
+  ul.sources {
+    list-style: none; padding: 8px 0 0; margin: 10px 0 0;
+    border-top: 1px solid var(--line); font-size: 14px;
+  }
+  details { font-size: 13px; color: var(--muted); margin: 2px 0 6px; }
+  summary { cursor: pointer; }
+  details p { margin: 4px 0 0; white-space: pre-wrap; }
+  details p.code { font-family: ui-monospace, monospace; font-size: 12px; }
+  code, pre { font-family: ui-monospace, monospace; font-size: .9em; background: var(--bg); }
+  code { padding: 0 3px; border-radius: 4px; }
+  pre { padding: 8px; border-radius: 6px; overflow-x: auto; margin: 6px 0; }
+  form { display: flex; gap: 8px; }
+  textarea {
+    flex: 1; resize: none; font: inherit; padding: 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  }
+  button {
+    font: inherit; padding: 8px 18px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--accent); background: var(--accent); color: var(--card);
+  }
+  button.secondary { background: transparent; color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .hint { margin-top: 6px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div>
+      <h1>Document chat</h1>
+      <p>Answers come from your indexed PDFs and code, with numbered sources.</p>
+    </div>
+    <div class="actions">
+      <a href="/dashboard" target="_blank" rel="noopener">Evaluation dashboard</a>
+      <button type="button" id="clear" class="secondary">Clear</button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap" id="chat" aria-live="polite"></div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <form id="form">
+      <textarea id="question" rows="2" maxlength="2000" required
+                placeholder="Ask about your documents or code"
+                aria-label="Your question"></textarea>
+      <button id="send">Send</button>
+    </form>
+    <p class="hint">Enter to send, Shift+Enter for a new line.
+      Each question is answered on its own.</p>
+  </div>
+</footer>
+
+<script>
+const main = document.getElementById('main');
+const chat = document.getElementById('chat');
+const form = document.getElementById('form');
+const box = document.getElementById('question');
+const send = document.getElementById('send');
+const clear = document.getElementById('clear');
+
+// Text is always added as plain text, never as HTML, so documents can't inject code.
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function scrollDown() { main.scrollTop = main.scrollHeight; }
+
+function addMessage(className, text) {
+  const node = el('div', 'message ' + className, text);
+  chat.append(node);
+  scrollDown();
+  return node;
+}
+
+function sourceLink(source, label, className) {
+  const link = el('a', className, label);
+  link.href = source.url;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.title = source.label;
+  return link;
+}
+
+function details(title, lines, className) {
+  const node = el('details');
+  node.append(el('summary', '', title), ...lines.map(line => el('p', className, line)));
+  return node;
+}
+
+function showAnswer(bubble, data) {
+  bubble.className = 'message' + (data.found ? '' : ' not-found');
+  const text = el('div', 'text');
+  const byNumber = new Map(data.sources.map(s => [s.number, s]));
+  // Odd pieces are code (in backticks). In the rest, turn each [1] into a link.
+  data.answer.split(/(```[\s\S]*?```|`[^`\n]*`)/).forEach((piece, index) => {
+    if (index % 2) {
+      if (piece.startsWith('```')) {
+        text.append(el('pre', '', piece.slice(3, -3).replace(/^[\w+-]*\n/, '')));
+      } else {
+        text.append(el('code', '', piece.slice(1, -1)));
+      }
+      return;
+    }
+    for (const part of piece.split(/(\[\d+\])/)) {
+      const match = part.match(/^\[(\d+)\]$/);
+      const source = match && byNumber.get(Number(match[1]));
+      text.append(source ? sourceLink(source, part, 'cite') : part);
+    }
+  });
+  bubble.replaceChildren(text);
+
+  if (data.sources.length) {
+    const list = el('ul', 'sources');
+    for (const s of data.sources) {
+      const item = el('li');
+      item.append(
+        sourceLink(s, `[${s.number}] ${s.label}`),
+        details('Show passage', [s.text], s.is_code ? 'code' : ''));
+      list.append(item);
+    }
+    bubble.append(list);
+  }
+
+  const steps = data.searches.map(q => 'Searched: ' + q);
+  if (data.reason) steps.push('Why not found: ' + data.reason);
+  if (steps.length) bubble.append(details('How this was answered', steps));
+}
+
+async function ask(question) {
+  send.disabled = clear.disabled = true;
+  addMessage('user', question);
+  const bubble = addMessage('pending', 'Searching…');
+  const started = Date.now();
+  const timer = setInterval(() => {
+    const seconds = Math.round((Date.now() - started) / 1000);
+    bubble.textContent = `Searching… ${seconds}s`;
+  }, 1000);
+
+  try {
+    const response = await fetch('/api/ask', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({question})
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    clearInterval(timer);
+    showAnswer(bubble, data);
+  } catch (error) {
+    clearInterval(timer);
+    bubble.className = 'message error';
+    bubble.textContent = error instanceof TypeError
+      ? "Can't reach the server. Check that web.py is still running."
+      : 'Could not get an answer: ' + error.message;
+  } finally {
+    send.disabled = clear.disabled = false;
+    scrollDown();
+    box.focus();
+  }
+}
+
+function welcome() {
+  addMessage('', 'Hello! Ask me about your documents or code. If they don’t contain the answer, I’ll say “Not found”.');
+}
+
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  const question = box.value.trim();
+  if (!question || send.disabled) return;
+  box.value = '';
+  ask(question);
+});
+
+box.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    form.requestSubmit();
+  }
+});
+
+clear.addEventListener('click', () => { chat.replaceChildren(); welcome(); box.focus(); });
+
+welcome();
+box.focus();
+</script>
+</body>
+</html>

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evaluation dashboard</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #eef1f8; --card: #fff; --text: #1d2330; --muted: #5b6478; --line: #e0e5f0;
+    --search: #2a78d6; --context: #008300; --chat: #4a3aa7;
+    --shadow: rgb(20 30 70 / .09);
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11141c; --card: #1b2030; --text: #e8ebf4; --muted: #a0a9bd; --line: #2c3346;
+      --search: #3987e5; --context: #008300; --chat: #9085e9;
+      --shadow: rgb(0 0 0 / .35);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; font: 15px/1.5 system-ui, sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { background: linear-gradient(115deg, #1c2452, #2b4a9b 55%, #4a3aa7);
+           color: #fff; padding: 18px 16px; }
+  h1 { max-width: 1040px; margin: 0 auto; font-size: 22px; letter-spacing: .01em; }
+  main { max-width: 1072px; margin: 0 auto; padding: 16px; }
+  section { background: var(--card); border: 1px solid var(--line);
+            border-top: 4px solid var(--accent); border-radius: 14px;
+            padding: 12px 16px 16px; margin-bottom: 14px;
+            box-shadow: 0 6px 18px var(--shadow); }
+  .search { --accent: var(--search); }
+  .context { --accent: var(--context); }
+  .chat { --accent: var(--chat); }
+  h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px;
+       font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
+  h2::before { content: ""; width: 10px; height: 10px; border-radius: 3px;
+               background: var(--accent); }
+  dl { display: grid; gap: 10px; margin: 0;
+       grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+  dl div { display: flex; flex-direction: column; justify-content: space-between;
+           background: color-mix(in srgb, var(--accent) 8%, var(--card));
+           border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--card));
+           border-radius: 10px; padding: 10px 14px;
+           transition: transform .15s, box-shadow .15s; }
+  dl div:hover { transform: translateY(-2px); box-shadow: 0 6px 14px var(--shadow); }
+  dt { font-size: 13px; color: var(--muted); }
+  dd { margin: 4px 0 0; font-size: 32px; font-weight: 700; line-height: 1.2;
+       letter-spacing: -.01em; }
+  @media (prefers-reduced-motion: reduce) {
+    dl div { transition: none; }
+    dl div:hover { transform: none; }
+  }
+</style>
+</head>
+<body>
+
+<header><h1>Evaluation Dashboard</h1></header>
+
+<main>
+  <section class="search"><h2>Search</h2><dl id="search"></dl></section>
+  <section class="context"><h2>Context</h2><dl id="context"></dl></section>
+  <section class="chat"><h2>Chat</h2><dl id="chat"></dl></section>
+</main>
+
+<script>
+const missing = value => value === null || value === undefined;
+// The terminal rounds exact halves to the even digit, so the page does the same.
+function score(value) {
+  if (missing(value)) return 'n/a';
+  // Only odd sixteenths (such as 0.8125) are exact halves at three decimals.
+  if (Number.isInteger(value * 16) && !Number.isInteger(value * 8)) {
+    const low = Math.floor(value * 1000);
+    return ((low + low % 2) / 1000).toFixed(3);
+  }
+  return value.toFixed(3);
+}
+function whole(value) {
+  if (missing(value)) return 'n/a';
+  const low = Math.floor(value);
+  return (value - low === 0.5 ? low + low % 2 : Math.round(value)).toLocaleString();
+}
+const outOf = (part, all) => all ? `${part}/${all}` : 'n/a';
+
+// Each group returns [name, number] pairs; "n/a" means there is no result yet.
+function searchMetrics(data) {
+  const s = data?.summary ?? {}, ks = data?.ks ?? [1, 3];
+  return [...ks.map(k => [`Recall@${k}`, score(s[`recall@${k}`])]),
+          ['MAP', score(s.map)]];
+}
+
+function contextMetrics(data) {
+  const s = data?.summary ?? {}, ks = data?.context_ks ?? [1, 3, 5];
+  return [...ks.map(k => [`Context Recall@${k}`, score(s[`context_recall@${k}`])]),
+          ...ks.map(k => [`Context Tokens@${k}`, whole(s[`context_tokens@${k}`])])];
+}
+
+function chatMetrics(data) {
+  const s = data?.summary ?? {}, c = s.comparison;
+  return [
+    ['Match the right answer', score(s.match_rate)],
+    ['Citation precision', score(s.citation_precision)],
+    ['Citation recall', score(s.citation_recall)],
+    ['Answered', outOf(s.answered, s.answerable)],
+    ['Correct “Not found”', outOf(s.unanswerable_correct, s.unanswerable)],
+    // Only runs made with --compare have these.
+    ...(c ? [['More complete: new', c.new], ['More complete: saved', c.baseline],
+             ['More complete: tie', c.tie], ['More complete: unclear', c.unclear]] : []),
+  ];
+}
+
+// Text is always added as plain text, never as HTML.
+function el(tag, ...children) {
+  const node = document.createElement(tag);
+  node.append(...children);
+  return node;
+}
+
+function draw(id, metrics) {
+  document.getElementById(id).replaceChildren(...metrics.map(
+    ([name, value]) => el('div', el('dt', name), el('dd', String(value)))));
+}
+
+async function load() {
+  let results = {};
+  try {
+    const response = await fetch('/api/eval', {cache: 'no-store'});
+    if (response.ok) results = await response.json();
+  } catch (error) {
+    console.error(error);  // the numbers stay "n/a"
+  }
+  // context numbers are saved by the search evaluation
+  draw('search', searchMetrics(results.search));
+  draw('context', contextMetrics(results.search));
+  draw('chat', chatMetrics(results.chat));
+}
+
+load();
+</script>
+</body>
+</html>

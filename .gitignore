@@ -1,0 +1,9 @@
+.env
+index.db
+index.db.tmp
+.venv/
+__pycache__/
+eval/results/
+.pytest_cache/
+tests/
+.DS_Store
